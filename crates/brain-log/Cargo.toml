@@ -1,0 +1,22 @@
+[package]
+name = "brain-log"
+version = "0.1.0"
+edition.workspace = true
+
+[features]
+device = ["reflex/application"]
+
+[dependencies]
+reflex = { path = "../reflex", features = ["text"] }
+
+[[bin]]
+name = "brain-log"
+required-features = ["device"]
+
+[package.metadata.reflex]
+name = "Log"
+output = "log"
+
+[[package.metadata.reflex.companions]]
+package = "brain-resident"
+filename = "Log.bin"

@@ -16,6 +16,7 @@ Brainの第5世代（PW-x1）で遊ぼう！
 | [brain-doom](crates/brain-doom/README.md)                 | Reflex を使う Doom                                       |
 | [brain-tic80](crates/brain-tic80/README.md) | TIC-80 Luaカートリッジプレイヤー |
 | [brain-inspector](crates/brain-inspector/README.md)       | 画面・入力・音声の計測アプリ                             |
+| [brain-log](crates/brain-log/README.md)                   | システムログの常駐ウィンドウ（実機未検証）               |
 | [brain-explorer](crates/brain-explorer/README.md) | フォルダー移動・ファイル内容の閲覧 |
 | [brain-usb-probe](crates/brain-usb-probe/README.md) | USB通信・再送の実験的な疎通確認 |
 | [brain-browser](crates/brain-browser/README.md) | NetSurf・美咲フォント・USB経由のHTTP(S)ブラウザ |

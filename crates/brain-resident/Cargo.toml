@@ -7,6 +7,7 @@ edition.workspace = true
 device = ["reflex/alloc", "reflex/experimental-peg", "reflex/panic-screen"]
 
 [dependencies]
+brain-log = { path = "../brain-log" }
 reflex = { path = "../reflex", features = ["text"] }
 
 [[bin]]

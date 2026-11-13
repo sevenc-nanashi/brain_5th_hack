@@ -143,6 +143,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "brain-log"
+version = "0.1.0"
+dependencies = [
+ "reflex",
+]
+
+[[package]]
 name = "brain-pocketjs"
 version = "0.1.0"
 dependencies = [
@@ -155,6 +162,7 @@ dependencies = [
 name = "brain-resident"
 version = "0.1.0"
 dependencies = [
+ "brain-log",
  "reflex",
 ]
 

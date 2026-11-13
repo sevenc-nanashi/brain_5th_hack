@@ -3,8 +3,8 @@ OBJCOPY ?= llvm-objcopy-20
 BUILD_DIR ?= target
 REFLEX = $(CARGO) run --quiet -p reflex-cli -- --target-dir "$(BUILD_DIR)" --objcopy "$(OBJCOPY)"
 
-.PHONY: tic80 tic80-fetch tic80-preview tetris tetris-preview hello-world doom inspector calculator explorer browser pocketjs doom-fetch browser-fetch doom-preview calculator-preview browser-preview pocketjs-preview
-hello-world doom inspector calculator explorer browser pocketjs tetris tic80 llm:
+.PHONY: tic80 tic80-fetch tic80-preview tetris tetris-preview hello-world doom inspector log calculator explorer browser pocketjs doom-fetch browser-fetch doom-preview calculator-preview browser-preview pocketjs-preview
+hello-world doom inspector log calculator explorer browser pocketjs tetris tic80 llm:
 	$(REFLEX) build $@
 
 tic80-fetch:

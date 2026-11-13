@@ -8,6 +8,8 @@ MEMORY {
 SECTIONS {
     .text : {
         KEEP(*(.text.entry))
+        . = ORIGIN(CODE) + 0x100;
+        KEEP(*(.log_api))
         *(.text .text.*) *(.rodata .rodata.*)
         . = ALIGN(16);
     } > CODE
