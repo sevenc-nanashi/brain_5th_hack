@@ -2,6 +2,7 @@
 pub mod bar_image;
 pub mod fpu;
 pub mod input;
+pub mod nano2d;
 pub mod power;
 use core::fmt::{self, Write};
 use input::{Input, Mode};
@@ -9,10 +10,12 @@ use reflex::display::{HEIGHT, WIDTH};
 
 #[derive(Clone, Copy, Default)]
 pub struct Measurements {
+    pub reboot_status: Option<&'static str>,
     pub power: power::Power,
     pub floating: FloatingMeasurements,
     pub bar: BarMeasurements,
     pub fpu: fpu::Measurements,
+    pub nano2d: nano2d::Measurements,
     pub audio: AudioMeasurements,
     pub screen: [i16; 4],
     pub pm_real: [i16; 4],
@@ -624,6 +627,68 @@ pub fn render(pixels: &mut [u16], m: &Measurements, edge: usize, input: &Input) 
         status(&mut c, input);
         return;
     }
+    if input.mode == Mode::Nano2d {
+        let n = &m.nano2d;
+        c.at(28, 24, 0xffff);
+        write!(c, "NANO2D TEST").unwrap();
+        c.scale = 1;
+        c.at(28, 72, 0xffe0);
+        write!(c, "V690_H1  16 X 16  32 BPP").unwrap();
+        if let Some(error) = n.error {
+            c.at(28, 94, 0xfd20);
+            write!(c, "{error}").unwrap();
+        }
+        c.at(28, 116, 0xffff);
+        write!(
+            c,
+            "{}",
+            if input.nano2d_requested {
+                "QUEUED"
+            } else {
+                n.status
+            }
+        )
+        .unwrap();
+        c.at(28, 140, 0xffff);
+        write!(c, "ELAPSED {} US", n.elapsed_us).unwrap();
+        for (label, value, y) in [("FILL", n.fill_bad, 166), ("BLIT", n.blit_bad, 190)] {
+            c.at(28, y, 0xffff);
+            if let Some(bad) = value {
+                write!(c, "{label}   MISMATCH {bad} / {}", nano2d::PIXELS).unwrap();
+            } else {
+                write!(c, "{label}   --").unwrap();
+            }
+        }
+        if let Some((index, actual, expected)) = n.first_bad {
+            c.at(28, 218, 0xfd20);
+            write!(
+                c,
+                "FIRST X={} Y={}   GOT {actual:08X}   EXPECT {expected:08X}",
+                index % nano2d::SIDE,
+                index / nano2d::SIDE
+            )
+            .unwrap();
+        }
+        c.at(28, 250, 0xffff);
+        write!(c, "EXPECTED").unwrap();
+        c.at(220, 250, 0xffff);
+        write!(c, "GPU COPY").unwrap();
+        for y in 0..nano2d::SIDE * 8 {
+            for x in 0..nano2d::SIDE * 8 {
+                let expected = if nano2d::expected(x / 8, y / 8) == u32::MAX {
+                    0xffff
+                } else {
+                    0
+                };
+                c.pixel(28 + x, 274 + y, expected);
+                c.pixel(220 + x, 274 + y, n.preview[y / 8 * nano2d::SIDE + x / 8]);
+            }
+        }
+        c.at(28, 420, 0xffe0);
+        write!(c, "ENTER  Run fill + copy").unwrap();
+        status(&mut c, input);
+        return;
+    }
     if input.mode == Mode::Audio {
         c.scale = 1;
         c.pixels.fill(0);
@@ -774,50 +839,35 @@ pub fn render(pixels: &mut [u16], m: &Measurements, edge: usize, input: &Input) 
                 .unwrap();
             }
         } else {
-            let point = if input.mode == Mode::Pixels {
-                Some(input.cursor)
-            } else {
-                m.touch.map(|(x, y)| (usize::from(x), usize::from(y)))
-            };
-            if let Some((x, y)) = point {
-                let color = if input.mode == Mode::Pixels {
-                    0xffff
-                } else if m.touch_down {
-                    0x07e0
-                } else {
-                    0xfd20
-                };
-                for px in 0..WIDTH {
-                    c.pixel(px, y, color);
-                }
-                for py in 0..HEIGHT {
-                    c.pixel(x, py, color);
+            let (x, y) = input.cursor;
+            let color = if m.touch_down { 0x07e0 } else { 0xfd20 };
+            for px in 0..WIDTH {
+                c.pixel(px, y, color);
+            }
+            for py in 0..HEIGHT {
+                c.pixel(x, py, color);
+            }
+            // Keep both raw touch and cursor coordinates clear of the crosshair.
+            let label_y = if y < HEIGHT / 2 { 364 } else { 44 };
+            for py in label_y..label_y + 56 {
+                for px in 22..780 {
+                    c.pixel(px, py, 0);
                 }
             }
-            // Keep coordinate text away from the cursor, including at the panel edges.
-            let label_y = if point.is_some_and(|(_, y)| y < HEIGHT / 2) {
-                370
-            } else {
-                44
-            };
-            for y in label_y..label_y + 36 {
-                for x in 22..780 {
-                    c.pixel(x, y, 0);
-                }
-            }
+            c.scale = 1;
             c.at(28, label_y + 4, 0xffff);
-            match point {
-                Some((x, y)) if input.mode == Mode::Pixels => {
-                    write!(c, "PIXEL X={x} Y={y}  ARROWS:1 SHIFT:10")
-                }
-                Some((x, y)) => write!(
+            write!(c, "CURSOR X={x} Y={y}   ARROWS 1PX   SHIFT ARROWS 10PX").unwrap();
+            c.at(28, label_y + 28, color);
+            if let Some((tx, ty)) = m.touch {
+                write!(
                     c,
-                    "TOUCH {} X={x} Y={y}",
-                    if m.touch_down { "DOWN" } else { "UP" }
-                ),
-                None => write!(c, "TOUCH --"),
+                    "TOUCH {} X={tx} Y={ty}",
+                    if m.touch_down { "DOWN / MOVE" } else { "UP" }
+                )
+                .unwrap();
+            } else {
+                write!(c, "TOUCH --").unwrap();
             }
-            .unwrap();
         }
         status(&mut c, input);
         return;
@@ -851,12 +901,19 @@ pub fn render(pixels: &mut [u16], m: &Measurements, edge: usize, input: &Input) 
     c.at(28, 294, 0xffe0);
     write!(c, "F  FPU TEST     B  OPERATION BAR     W  FLOATING WINDOW").unwrap();
     c.at(28, 318, 0xffe0);
-    write!(c, "S  POWER TEST     SHIFT P  PANIC TEST").unwrap();
+    write!(
+        c,
+        "S  POWER TEST     SHIFT P  PANIC TEST     SHIFT R  RESTART"
+    )
+    .unwrap();
     if input.panic_confirm {
         c.at(28, 350, 0xf800);
         write!(c, "PANIC? Y:YES N:NO").unwrap();
         c.at(28, 378, 0xffff);
         write!(c, "RESTART REQUIRED").unwrap();
+    } else if let Some(status) = m.reboot_status {
+        c.at(28, 350, 0xf800);
+        write!(c, "{status}").unwrap();
     }
     status(&mut c, input);
 }
@@ -864,7 +921,7 @@ pub fn render(pixels: &mut [u16], m: &Measurements, edge: usize, input: &Input) 
 fn status(c: &mut Canvas<'_>, input: &Input) {
     c.scale = 1;
     // Leave the pixel cursor visible at the bottom too.
-    let top = if input.mode == Mode::Pixels && input.cursor.1 >= 450 {
+    let top = if input.mode == Mode::Touch && input.cursor.1 >= 450 {
         82
     } else {
         450
@@ -877,8 +934,8 @@ fn status(c: &mut Canvas<'_>, input: &Input) {
     let name = match input.mode {
         Mode::Text => "TEXT",
         Mode::Keys => "KEYS",
-        Mode::Touch => "TOUCH",
-        Mode::Pixels => "PIXELS",
+        Mode::Touch => "TOUCH/PIXELS",
+        Mode::Nano2d => "NANO2D",
         Mode::Settings => "SETTINGS",
         Mode::Audio => "AUDIO",
         Mode::Fpu => "FPU",
@@ -889,7 +946,7 @@ fn status(c: &mut Canvas<'_>, input: &Input) {
     c.at(28, top + 2, 0xffe0);
     write!(
         c,
-        "{name} {} | SHIFT:HOLD 1S | HOME:TEXT JP:KEYS EN:TOUCH MY:PIXELS HISTORY:AUDIO LIST:SETTINGS ESC:EXIT",
+        "{name} {}  SHIFT 1S LOCK  HOME TEXT  JP KEYS  EN TOUCH  MY GPU  HIST AUDIO  LIST SETTINGS  ESC EXIT",
         if input.locked { "LOCKED" } else { "UNLOCKED" }
     )
     .unwrap();

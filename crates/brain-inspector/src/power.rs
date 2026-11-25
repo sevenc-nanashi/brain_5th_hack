@@ -1,6 +1,35 @@
 //! Experimental V690_H1 power requests; event meanings are not established.
 use crate::input::KeyEvent;
 use reflex::peg::{self, key};
+
+/// Request the PW-H1 board restart; a return value describes failure to restart.
+///
+/// # Safety
+/// Requires privileged execution and the V690_H1 M4/GPIO mappings.
+#[cfg(all(target_arch = "arm", feature = "device"))]
+pub unsafe fn reboot() -> &'static str {
+    unsafe {
+        // Same PTA22 sequence as brainux_brain_5th/kernel/pwh1-reset.c.
+        let signature = [
+            0xb580u16, 0x492c, 0x2016, 0xf007, 0xfdf4, 0x2100, 0x2016, 0xf007, 0xfe46, 0xe7fe,
+        ];
+        for (i, expected) in signature.into_iter().enumerate() {
+            if (0x1ffd_6352 as *const u16).add(i).read_volatile() != expected {
+                return "FIRMWARE MISMATCH";
+            }
+        }
+        (0x4103_d058 as *mut u32).write_volatile(0x0002_0100);
+        core::arch::asm!("dsb sy", options(nostack, preserves_flags));
+        (0x4100_f008 as *mut u32).write_volatile(1 << 22);
+        core::arch::asm!("dsb sy", options(nostack, preserves_flags));
+        let began = reflex::runtime::micros();
+        while reflex::runtime::micros().wrapping_sub(began) < 1_000_000 {
+            core::hint::spin_loop();
+        }
+        "RESTART FAILED"
+    }
+}
+
 pub const EVENTS: [(u32, &str); 8] = [
     (0, "DEFAULT (KERNEL USES 00000102)"),
     (0x102, "EXPLICIT DEFAULT"),

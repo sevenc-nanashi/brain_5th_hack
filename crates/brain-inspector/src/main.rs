@@ -257,6 +257,13 @@ impl Inspector {
                 }
                 peg::PM_TIMER if msg.param == TIMER as u16 => {
                     let mut m = self.measurements;
+                    if core::mem::take(&mut self.input.reboot_requested)
+                        && self.input.mode == Mode::Settings
+                        && !self.input.locked
+                        && !self.input.panic_confirm
+                    {
+                        m.reboot_status = Some(brain_inspector::power::reboot());
+                    }
                     audio::maintain(window, &mut m.audio);
                     if self.input.mode != Mode::Power || self.input.locked {
                         m.power.cancel();
@@ -282,6 +289,12 @@ impl Inspector {
                         );
                         m.power.result = Some(result);
                         m.power.elapsed_us = runtime::micros().saturating_sub(started);
+                    }
+                    if core::mem::take(&mut self.input.nano2d_requested)
+                        && self.input.mode == Mode::Nano2d
+                        && !self.input.locked
+                    {
+                        m.nano2d = brain_inspector::nano2d::run();
                     }
                     if core::mem::take(&mut self.input.fpu_requested)
                         && self.input.mode == Mode::Fpu

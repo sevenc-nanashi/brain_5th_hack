@@ -4,6 +4,9 @@
 //! See the crate README for verification status and startup requirements.
 #![no_std]
 
+#[cfg(feature = "nano2d")]
+pub mod nano2d;
+
 #[cfg(feature = "storage")]
 pub mod storage;
 

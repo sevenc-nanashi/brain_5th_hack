@@ -9,7 +9,7 @@ pub enum Mode {
     Text,
     Keys,
     Touch,
-    Pixels,
+    Nano2d,
     Settings,
     Audio,
     Fpu,
@@ -32,7 +32,10 @@ pub struct Input {
     pub window_clip: bool,
     pub panic_confirm: bool,
     pub fpu_requested: bool,
-    fpu_enter_down: bool,
+    pub nano2d_requested: bool,
+    pub reboot_requested: bool,
+    reboot_down: bool,
+    test_enter_down: bool,
     pub history: [KeyEvent; 16],
     pub count: usize,
     pub cursor: (usize, usize),
@@ -48,7 +51,10 @@ impl Default for Input {
             window_clip: true,
             panic_confirm: false,
             fpu_requested: false,
-            fpu_enter_down: false,
+            nano2d_requested: false,
+            reboot_requested: false,
+            reboot_down: false,
+            test_enter_down: false,
             history: [KeyEvent::default(); 16],
             count: 0,
             cursor: (400, 240),
@@ -90,7 +96,7 @@ impl Input {
         self.count = (self.count + 1).min(self.history.len());
         let down = event.kind != peg::PM_KEY_UP;
         if event.key == key::ENTER && !down {
-            self.fpu_enter_down = false;
+            self.test_enter_down = false;
         }
         if event.key == key::SHIFT {
             if down {
@@ -112,7 +118,7 @@ impl Input {
             key::HOME => Some(Mode::Text),
             key::JAPANESE_DICTIONARY => Some(Mode::Keys),
             key::ENGLISH_DICTIONARY => Some(Mode::Touch),
-            key::MY_DICTIONARY => Some(Mode::Pixels),
+            key::MY_DICTIONARY => Some(Mode::Nano2d),
             key::HISTORY => Some(Mode::Audio),
             key::SELECT_FROM_LIST => Some(Mode::Settings),
             _ => None,
@@ -121,8 +127,24 @@ impl Input {
             if down && !self.locked {
                 self.mode = mode;
                 self.fpu_requested = false;
+                self.nano2d_requested = false;
+                self.reboot_requested = false;
             }
             return true;
+        }
+        if matches!(event.key, 0x52 | 0x72) {
+            let fresh = down && !self.reboot_down;
+            self.reboot_down = down;
+            if self.mode == Mode::Settings {
+                if fresh
+                    && !self.locked
+                    && !self.panic_confirm
+                    && event.flags as u32 & peg::KMOD_SHIFT != 0
+                {
+                    self.reboot_requested = true;
+                }
+                return true;
+            }
         }
         if self.mode == Mode::Settings
             && matches!(
@@ -143,12 +165,13 @@ impl Input {
             }
             return true;
         }
-        if self.mode == Mode::Fpu && event.key == key::ENTER {
+        if matches!(self.mode, Mode::Fpu | Mode::Nano2d) && event.key == key::ENTER {
             if down {
-                if !self.fpu_enter_down && !self.locked {
-                    self.fpu_requested = true;
+                if !self.test_enter_down && !self.locked {
+                    self.fpu_requested = self.mode == Mode::Fpu;
+                    self.nano2d_requested = self.mode == Mode::Nano2d;
                 }
-                self.fpu_enter_down = true;
+                self.test_enter_down = true;
             }
             return true;
         }
@@ -158,7 +181,7 @@ impl Input {
             }
             return true;
         }
-        if self.mode == Mode::Pixels
+        if self.mode == Mode::Touch
             && matches!(event.key, key::LEFT | key::RIGHT | key::UP | key::DOWN)
         {
             if down {
@@ -185,7 +208,7 @@ impl Input {
         if self.shift_since.is_some() {
             self.shift_used = true;
         }
-        if self.mode == Mode::Pixels {
+        if self.mode == Mode::Touch {
             self.cursor = (
                 usize::from(x).min(WIDTH - 1),
                 usize::from(y).min(HEIGHT - 1),
@@ -197,6 +220,105 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reboot_requires_a_fresh_shift_r_in_unlocked_settings() {
+        let mut input = Input::default();
+        let press = KeyEvent {
+            key: 0x52,
+            kind: peg::PM_KEY,
+            flags: peg::KMOD_SHIFT as i32,
+        };
+        let release = KeyEvent {
+            kind: peg::PM_KEY_UP,
+            ..press
+        };
+        input.key(press, 0);
+        assert!(!input.reboot_requested);
+        input.mode = Mode::Settings;
+        input.key(press, 0);
+        assert!(!input.reboot_requested);
+        input.key(release, 0);
+        input.key(KeyEvent { flags: 0, ..press }, 0);
+        assert!(!input.reboot_requested);
+        input.key(release, 0);
+        input.locked = true;
+        input.key(press, 0);
+        assert!(!input.reboot_requested);
+        input.key(release, 0);
+        input.locked = false;
+        input.panic_confirm = true;
+        input.key(press, 0);
+        assert!(!input.reboot_requested);
+        input.key(release, 0);
+        input.panic_confirm = false;
+        input.key(press, 0);
+        assert!(core::mem::take(&mut input.reboot_requested));
+        input.key(press, 0);
+        assert!(!input.reboot_requested);
+        input.key(release, 0);
+        input.key(press, 0);
+        input.key(
+            KeyEvent {
+                key: key::HOME,
+                ..press
+            },
+            0,
+        );
+        assert!(!input.reboot_requested);
+    }
+
+    #[test]
+    fn merged_touch_controls_and_nano2d_request() {
+        let mut input = Input::default();
+        let event = |key, flags| KeyEvent {
+            key,
+            kind: peg::PM_KEY,
+            flags,
+        };
+        input.key(event(key::ENGLISH_DICTIONARY, 0), 0);
+        assert!(input.mode == Mode::Touch);
+        input.touch(853, 479);
+        input.key(event(key::RIGHT, 0), 0);
+        input.key(event(key::DOWN, 0), 0);
+        assert_eq!(input.cursor, (853, 479));
+        input.key(event(key::LEFT, peg::KMOD_SHIFT as i32), 0);
+        input.key(event(key::UP, 0), 0);
+        assert_eq!(input.cursor, (843, 478));
+        input.touch(0, 0);
+        input.key(event(key::LEFT, 0), 0);
+        input.key(event(key::UP, peg::KMOD_SHIFT as i32), 0);
+        assert_eq!(input.cursor, (0, 0));
+        input.key(event(key::MY_DICTIONARY, 0), 0);
+        assert!(input.mode == Mode::Nano2d);
+        input.locked = true;
+        input.key(event(key::ENTER, 0), 0);
+        assert!(!input.nano2d_requested);
+        input.locked = false;
+        input.key(event(key::ENTER, 0), 0);
+        assert!(!input.nano2d_requested);
+        input.key(
+            KeyEvent {
+                kind: peg::PM_KEY_UP,
+                ..event(key::ENTER, 0)
+            },
+            0,
+        );
+        input.key(event(key::ENTER, 0), 0);
+        assert!(core::mem::take(&mut input.nano2d_requested));
+        input.key(event(key::ENTER, 0), 0);
+        assert!(!input.nano2d_requested);
+        input.key(
+            KeyEvent {
+                kind: peg::PM_KEY_UP,
+                ..event(key::ENTER, 0)
+            },
+            0,
+        );
+        input.key(event(key::ENTER, 0), 0);
+        input.key(event(key::HOME, 0), 0);
+        assert!(!input.nano2d_requested);
+    }
 
     #[test]
     fn fpu_controls_require_unlock_and_a_fresh_press() {

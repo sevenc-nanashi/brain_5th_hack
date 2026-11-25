@@ -50,6 +50,47 @@ unsafe {
 一度だけ呼び、ローダーへ戻る。`-> !` として扱わない。
 実装例と起動コードは [brain-hello-world](../brain-hello-world/src/main.rs) を参照。
 
+## Nano2D
+
+`nano2d` featureで `reflex::nano2d` を有効にする（`alloc` を含む）。
+V690_H1の特権PEGタスクから呼び、実行中はNano2Dを他から使わないこと。
+入口だけが `unsafe` で、画像の確保・操作・同期・解放はスコープ内で扱う。
+
+```rust
+use reflex::nano2d::{self, Error, Rect};
+
+unsafe fn draw(pixels: &mut [u32; 256]) -> Result<(), Error> {
+    unsafe {
+        nano2d::with_context(|gpu| {
+            let source = gpu.create_surface(16, 16)?;
+            let destination = gpu.create_surface(16, 16)?;
+            gpu.fill(&source, 0)?;
+            gpu.fill_rect(&source, Rect { x: 3, y: 5, width: 7, height: 4 }, u32::MAX)?;
+            gpu.copy(&source, &destination)?;
+            gpu.read_pixels(&destination, pixels)?;
+            Ok(())
+        })
+    }
+}
+```
+
+画像は0で初期化される。`fill` / `fill_rect` / `copy` は描画を予約し、
+`flush` で送信・完了待ちする。`read_pixels` / `write_pixels` とスコープ終了時も自動で同期する。
+ピクセル配列は行順・隙間なしで幅×高さ個。`copy` は同じ寸法の画像同士に限定する。
+画像ハンドルはスコープ外へ持ち出せず、GPU用メモリは終了時にまとめて解放する。
+長い処理では適宜 `flush` し、画像や配列は実機の空きメモリに収まる大きさにする。
+
+現在はnative format=0の32bppのみ。色は生の `u32` で、チャネル順は未確認。
+RGB565画面への直接描画・拡縮・回転・合成は公開しない。
+GPU待ちは各500msで打ち切るが、native関数内部の待機は中断できない。
+入力値の誤りなどは `Error` として返す。GPUタイムアウトや後始末失敗など、
+復旧不能な状態では可能な後始末と一時パッチの復元を行い、通常スタックへ戻ってからpanicする。
+panic後は本体を再起動する。GPUが参照しうるメモリは早期解放しない。
+
+クロージャは正常にreturnすること（panic・アプリ終了・他のGPU利用者への制御移譲は禁止）。
+診断コールバック・レジスタダンプ・ファイル出力は行わない。
+実機で確認したドライバー修正を共通化しており、詳しい根拠は [解析記録](../../docs/nano2d.md) を参照。
+
 ## キー・タッチ・タイマー
 
 `peg::Message` は `repr(C)`、データ部分は C と同じ union。

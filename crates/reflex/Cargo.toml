@@ -9,6 +9,7 @@ experimental-runtime = []
 experimental-peg = []
 
 alloc = ["experimental-runtime"]
+nano2d = ["alloc"]
 application = ["alloc", "experimental-peg", "dep:reflex-macros"]
 storage = ["alloc", "dep:serde", "dep:serde_json", "dep:sha2"]
 text = []
