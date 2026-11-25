@@ -2,7 +2,11 @@
 #![no_main]
 extern crate alloc;
 
-use alloc::{ffi::CString, string::String, vec::Vec};
+use alloc::{
+    ffi::CString,
+    string::{String, ToString},
+    vec::Vec,
+};
 use brain_explorer::{
     Explorer,
     device::{Device, path},
@@ -51,7 +55,7 @@ struct Player {
     pmem: Option<Store>,
     saved_pmem: Vec<u8>,
     last_save_us: u64,
-    save_error: Option<&'static str>,
+    save_error: Option<String>,
 }
 
 #[reflex::main]
@@ -115,20 +119,20 @@ impl Player {
         match Store::open(r"USR:\TIC80\history".into()) {
             Ok((store, data)) => {
                 if store.recovered {
-                    self.home.notice = Some("Recovered previous history");
+                    self.home.notice = Some("Recovered previous history".into());
                 }
                 if let Some(data) = data
                     && let Err(error) = self.home.decode(&data)
                 {
-                    self.home.notice = Some(error);
+                    self.home.notice = Some(error.to_string());
                     return;
                 }
                 self.history = Some(store);
             }
-            Err(error) => self.home.notice = Some(error),
+            Err(error) => self.home.notice = Some(error.to_string()),
         }
     }
-    fn save_pmem(&mut self) -> Result<(), &'static str> {
+    fn save_pmem(&mut self) -> Result<(), reflex::storage::Error> {
         let Some(store) = &mut self.pmem else {
             return Ok(());
         };
@@ -167,7 +171,7 @@ impl Player {
                 match path(&selected) {
                     Ok(path) => self.cartridge_path = path,
                     Err(error) => {
-                        self.home.notice = Some(error);
+                        self.home.notice = Some(error.to_string());
                         return Action::Redraw;
                     }
                 }
@@ -185,7 +189,7 @@ impl Player {
     }
     fn return_home(&mut self) -> Action {
         if let Err(error) = self.save_pmem() {
-            self.save_error = Some(error);
+            self.save_error = Some(error.to_string());
             return Action::Redraw;
         }
         self.home.set_active(if self.started && !self.failed {
@@ -221,7 +225,7 @@ impl Player {
     }
     fn start(&mut self) -> Action {
         if let Err(error) = self.save_pmem() {
-            return self.failure(error);
+            return self.failure(&error.to_string());
         }
         self.pmem = None;
         self.started = true;
@@ -246,7 +250,7 @@ impl Player {
         match Store::open(prefix) {
             Ok((store, data)) => {
                 if store.recovered {
-                    self.save_error = Some("Recovered previous save");
+                    self.save_error = Some("Recovered previous save".into());
                 }
                 let bytes = match data {
                     Some(bytes) => bytes,
@@ -263,13 +267,13 @@ impl Player {
                 self.saved_pmem = bytes;
                 self.pmem = Some(store);
             }
-            Err(error) => return self.failure(error),
+            Err(error) => return self.failure(&error.to_string()),
         }
         self.home.record(self.cartridge_path.to_bytes());
         if let Some(store) = &mut self.history
             && let Err(error) = store.save(&self.home.encode())
         {
-            self.save_error = Some(error);
+            self.save_error = Some(error.to_string());
         }
         self.reset_performance();
         self.next_frame_us = unsafe { reflex::runtime::micros() };
@@ -297,7 +301,7 @@ impl Player {
             self.resume = self.started && !self.failed;
         } else {
             if let Err(error) = self.save_pmem() {
-                self.save_error = Some(error);
+                self.save_error = Some(error.to_string());
                 return Action::Redraw;
             }
             self.browsing = true;
@@ -445,7 +449,7 @@ impl Application for Player {
                     if now.wrapping_sub(self.last_save_us) >= 1_000_000 {
                         self.last_save_us = now;
                         if let Err(error) = self.save_pmem() {
-                            self.save_error = Some(error);
+                            self.save_error = Some(error.to_string());
                         }
                     }
                     Action::Redraw
@@ -551,7 +555,7 @@ impl Application for Player {
                         return Action::None;
                     }
                     if let Err(error) = self.save_pmem() {
-                        self.save_error = Some(error);
+                        self.save_error = Some(error.to_string());
                         return Action::Redraw;
                     }
                     self.jit = !self.jit;
@@ -639,7 +643,7 @@ impl Application for Player {
                 );
             }
         }
-        if let Some(error) = self.save_error {
+        if let Some(error) = &self.save_error {
             reflex::text::draw(
                 |x, y, c| pixels[y * display::WIDTH + x] = c,
                 16,
@@ -677,7 +681,7 @@ impl Application for Player {
     }
     fn can_exit(&mut self) -> bool {
         if let Err(error) = self.save_pmem() {
-            self.save_error = Some(error);
+            self.save_error = Some(error.to_string());
             return false;
         }
         unsafe {

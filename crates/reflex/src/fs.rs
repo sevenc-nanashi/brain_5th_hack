@@ -4,6 +4,11 @@ use core::{
     ptr::NonNull,
 };
 
+/// Raw return value from a failed filesystem operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("Filesystem operation failed (code {0})")]
+pub struct Error(pub i32);
+
 /// Kernel directory entry, borrowed until the next read or close.
 #[repr(C)]
 pub struct Entry {
@@ -72,7 +77,7 @@ impl File {
         NonNull::new(unsafe { call(path.as_ptr(), c"r+".as_ptr()) }).map(Self)
     }
 
-    pub fn write(&mut self, buffer: &[u8]) -> Result<(), i32> {
+    pub fn write(&mut self, buffer: &[u8]) -> Result<(), Error> {
         if buffer.is_empty() {
             return Ok(());
         }
@@ -83,40 +88,52 @@ impl File {
         if result == length {
             Ok(())
         } else {
-            Err(result)
+            Err(Error(result))
         }
     }
 
-    pub fn flush(&mut self) -> Result<(), i32> {
+    pub fn flush(&mut self) -> Result<(), Error> {
         let call: unsafe extern "C" fn(*mut c_void) -> i32 =
             unsafe { core::mem::transmute(0x6000_641cusize) };
         let result = unsafe { call(self.0.as_ptr()) };
-        if result == 0 { Ok(()) } else { Err(result) }
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(Error(result))
+        }
     }
 
-    pub fn seek(&mut self, offset: i32) -> Result<(), i32> {
+    pub fn seek(&mut self, offset: i32) -> Result<(), Error> {
         let call: unsafe extern "C" fn(*mut c_void, i32, i32) -> i32 =
             unsafe { core::mem::transmute(0x6000_6414usize) };
         let result = unsafe { call(self.0.as_ptr(), offset, 0) };
-        if result < 0 { Err(result) } else { Ok(()) }
+        if result < 0 {
+            Err(Error(result))
+        } else {
+            Ok(())
+        }
     }
 
-    pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, i32> {
+    pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         let call: unsafe extern "C" fn(*mut u8, i32, i32, *mut c_void) -> i32 =
             unsafe { core::mem::transmute(0x6000_640cusize) };
         let length = i32::try_from(buffer.len()).expect("read buffer exceeds i32::MAX");
         let result = unsafe { call(buffer.as_mut_ptr(), 1, length, self.0.as_ptr()) };
         if result < 0 {
-            Err(result)
+            Err(Error(result))
         } else {
             Ok(result as usize)
         }
     }
 
-    pub fn close(self) -> Result<(), i32> {
+    pub fn close(self) -> Result<(), Error> {
         let result = self.close_raw();
         core::mem::forget(self);
-        if result < 0 { Err(result) } else { Ok(()) }
+        if result < 0 {
+            Err(Error(result))
+        } else {
+            Ok(())
+        }
     }
 
     fn close_raw(&self) -> i32 {
@@ -146,7 +163,7 @@ pub struct Metadata {
 
 /// # Safety
 /// Requires V690_H1's runtime and serialized calls on the PEG thread.
-pub unsafe fn metadata(path: &CStr) -> Result<Metadata, i32> {
+pub unsafe fn metadata(path: &CStr) -> Result<Metadata, Error> {
     let call: unsafe extern "C" fn(*const c_char, *mut Metadata) -> i32 =
         unsafe { core::mem::transmute(0x6000_6444usize) };
     let mut metadata = Metadata {
@@ -158,35 +175,47 @@ pub unsafe fn metadata(path: &CStr) -> Result<Metadata, i32> {
     if result == 0 {
         Ok(metadata)
     } else {
-        Err(result)
+        Err(Error(result))
     }
 }
 
 /// # Safety
 /// Requires V690_H1's runtime and serialized calls. Destination replacement is caller-controlled.
-pub unsafe fn rename(source: &CStr, destination: &CStr) -> Result<(), i32> {
+pub unsafe fn rename(source: &CStr, destination: &CStr) -> Result<(), Error> {
     let call: unsafe extern "C" fn(*const c_char, *const c_char) -> i32 =
         unsafe { core::mem::transmute(0x6000_6438usize) };
     let result = unsafe { call(source.as_ptr(), destination.as_ptr()) };
-    if result == 0 { Ok(()) } else { Err(result) }
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(Error(result))
+    }
 }
 
 /// # Safety
 /// Requires V690_H1's runtime and serialized calls. Removes a file or empty directory.
-pub unsafe fn remove(path: &CStr) -> Result<(), i32> {
+pub unsafe fn remove(path: &CStr) -> Result<(), Error> {
     let call: unsafe extern "C" fn(*const c_char) -> i32 =
         unsafe { core::mem::transmute(0x6000_6434usize) };
     let result = unsafe { call(path.as_ptr()) };
-    if result == 0 { Ok(()) } else { Err(result) }
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(Error(result))
+    }
 }
 
 /// # Safety
 /// Requires V690_H1's runtime and serialized calls on the PEG thread.
-pub unsafe fn create_dir(path: &CStr) -> Result<(), i32> {
+pub unsafe fn create_dir(path: &CStr) -> Result<(), Error> {
     let call: unsafe extern "C" fn(*const c_char) -> i32 =
         unsafe { core::mem::transmute(0x6000_643cusize) };
     let result = unsafe { call(path.as_ptr()) };
-    if result == 0 { Ok(()) } else { Err(result) }
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(Error(result))
+    }
 }
 
 const _: () = {

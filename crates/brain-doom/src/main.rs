@@ -1,5 +1,7 @@
 #![no_std]
 #![no_main]
+extern crate alloc;
+use alloc::string::String;
 use brain_doom::{doom_key, engine, help, paint};
 use core::{arch::global_asm, ffi::c_void, ptr};
 use reflex::{
@@ -34,7 +36,7 @@ struct Doom {
     redraw: bool,
     audio_enabled: bool,
     audio_toggle_held: bool,
-    save_error: Option<&'static str>,
+    save_error: Option<String>,
 }
 #[reflex::main]
 fn main() -> Doom {
@@ -380,7 +382,7 @@ impl Application for Doom {
                     },
                 );
             }
-            if let Some(error) = self.save_error {
+            if let Some(error) = &self.save_error {
                 reflex::text::draw(
                     |x, y, c| pixels[y * display::WIDTH + x] = c,
                     16,

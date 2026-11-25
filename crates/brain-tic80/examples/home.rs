@@ -54,7 +54,7 @@ fn main() -> std::io::Result<()> {
     });
     tic.set_active(None);
 
-    tic.notice = Some("Cannot write save file");
+    tic.notice = Some("Cannot write save file".into());
     save(&tic, &output.join("tic-error.ppm"))?;
     Ok(())
 }

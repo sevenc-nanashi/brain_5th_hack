@@ -242,7 +242,7 @@ unsafe fn export(executable: *const u8, state: &Snapshot) -> Result<String, Stri
             match fs::metadata(&path) {
                 Ok(_) => continue,
                 // Same FAT not-found result used by Explorer; all other errors stop saving.
-                Err(-0x460d) => (),
+                Err(fs::Error(-0x460d)) => (),
                 Err(_) => return Err(String::from("CANNOT CHECK SAVE PATH")),
             }
             let mut file =

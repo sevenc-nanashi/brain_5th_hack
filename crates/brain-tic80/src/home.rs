@@ -37,7 +37,7 @@ pub struct Home {
     pressed: Option<usize>,
     active: Option<Vec<u8>>,
     keymap: bool,
-    pub notice: Option<&'static str>,
+    pub notice: Option<String>,
 }
 
 impl Home {
@@ -310,7 +310,7 @@ impl Home {
                 1,
             );
         }
-        if let Some(notice) = self.notice {
+        if let Some(notice) = &self.notice {
             label(pixels, 24, 397, notice, GOLD, BG, 1);
         } else {
             let mut path = format!("{}", selected.escape_ascii());

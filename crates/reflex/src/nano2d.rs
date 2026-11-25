@@ -11,31 +11,27 @@ pub struct Rect {
     pub height: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
+    #[error("Busy")]
     Busy,
+    #[error("InvalidSize")]
     InvalidSize,
+    #[error("InvalidRect")]
     InvalidRect,
+    #[error("PixelCount")]
     PixelCount,
+    #[error("SizeMismatch")]
     SizeMismatch,
+    #[error("OutOfMemory")]
     OutOfMemory,
+    #[error("{status} at {call} (code {code})")]
     Driver {
         status: &'static str,
         call: &'static str,
         code: i32,
     },
 }
-
-impl core::fmt::Display for Error {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Driver { status, call, code } => write!(f, "{status} at {call} (code {code})"),
-            other => write!(f, "{other:?}"),
-        }
-    }
-}
-
-impl core::error::Error for Error {}
 
 /// Session-owned native-format 32bpp image. Handles cannot escape their context.
 #[derive(Clone, Copy, Debug)]

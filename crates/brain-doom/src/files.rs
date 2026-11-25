@@ -1,4 +1,9 @@
-use alloc::{boxed::Box, format, vec::Vec};
+use alloc::{
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr,
@@ -6,7 +11,7 @@ use core::{
 use reflex::storage::Store;
 
 static mut HANDLES: Vec<*mut File> = Vec::new();
-static mut STATUS: Option<Result<(), &'static str>> = None;
+static mut STATUS: Option<Result<(), String>> = None;
 
 enum Contents {
     Wad,
@@ -24,7 +29,7 @@ struct File {
 
 /// # Safety
 /// Serialize with the engine and all file callbacks.
-pub unsafe fn take_status() -> Option<Result<(), &'static str>> {
+pub unsafe fn take_status() -> Option<Result<(), String>> {
     unsafe { (&mut *ptr::addr_of_mut!(STATUS)).take() }
 }
 /// # Safety
@@ -62,12 +67,12 @@ unsafe extern "C" fn brain_open(name: *const c_char, mode: *const c_char) -> *mu
             )) {
                 Ok(value) => value,
                 Err(error) => {
-                    STATUS = Some(Err(error));
+                    STATUS = Some(Err(error.to_string()));
                     return ptr::null_mut();
                 }
             };
             if store.recovered {
-                STATUS = Some(Err("Recovered previous save"));
+                STATUS = Some(Err("Recovered previous save".into()));
             }
             let writable = mode[0] == b'w';
             let data = if writable {
@@ -104,7 +109,7 @@ unsafe extern "C" fn brain_close(handle: *mut c_void) {
                 writable: true,
             } = &mut file.contents
         {
-            STATUS = Some(store.save(data));
+            STATUS = Some(store.save(data).map_err(|error| error.to_string()));
         }
         (&mut *ptr::addr_of_mut!(HANDLES)).retain(|&p| p != handle.cast());
     }
@@ -144,7 +149,7 @@ unsafe extern "C" fn brain_write(handle: *mut c_void, input: *const c_void, coun
         let end = file.position + count as usize;
         if end > 512 * 1024 {
             file.failed = true;
-            STATUS = Some(Err("Save file is too large"));
+            STATUS = Some(Err("Save file is too large".into()));
             return -1;
         }
         if end > data.len() {

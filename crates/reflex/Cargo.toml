@@ -5,11 +5,11 @@ edition.workspace = true
 description = "Experimental no_std APIs for fifth-generation Sharp Brain apps"
 
 [features]
-experimental-runtime = []
+experimental-runtime = ["dep:thiserror"]
 experimental-peg = []
 
 alloc = ["experimental-runtime"]
-nano2d = ["alloc"]
+nano2d = ["alloc", "dep:thiserror"]
 application = ["alloc", "experimental-peg", "dep:reflex-macros"]
 storage = ["alloc", "dep:serde", "dep:serde_json", "dep:sha2"]
 text = []
@@ -18,6 +18,7 @@ panic-screen = ["text"]
 panic-qr = ["panic-screen", "dep:qrcodegen-no-heap"]
 
 [dependencies]
+thiserror = { version = "2", optional = true, default-features = false }
 serde = { version = "1.0", optional = true, default-features = false, features = ["derive", "alloc"] }
 serde_json = { version = "1.0", optional = true, default-features = false, features = ["alloc"] }
 sha2 = { version = "0.10", optional = true, default-features = false }
