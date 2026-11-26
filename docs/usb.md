@@ -300,9 +300,10 @@ Escで本体アプリが終了したとの報告後、Linuxで `USB disconnect, 
 Windowsのusbipd一覧とLinuxのlsusb一覧からBrainが消えたことも確認した。
 大容量ダンプ、通常のPCConnectへの復帰、重複なしの単発送信は未確認。
 
-## Explorerのファイル送信（BRNFILE4）
+## 旧Explorerのファイル送信（BRNFILE4）
 
-`brain-explorer` と `scripts/usb-receive.rb` はDRM上の要求・応答でファイル／フォルダーを送る。
+以下は削除済みのExplorer「Send to PC」のプロトコル記録。現在のExplorerは対応しない。
+旧版と組み合わせるPC側の `scripts/usb-receive.rb` は残している。
 送信対象は本体で選んだパスに固定する。BRNFILE1〜3とは非互換で、本体と受信器を同時に更新する。
 
 整数はlittle-endian。要求は28 bytes。

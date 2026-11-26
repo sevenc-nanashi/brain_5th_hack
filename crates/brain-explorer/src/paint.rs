@@ -67,7 +67,26 @@ pub(super) fn draw<F: Filesystem>(app: &Explorer<F>, pixels: &mut [u16]) {
         operations(app, &mut c);
         return;
     }
-    c.text(620, 20, "R  Refresh", MUTED, 1);
+    if cfg!(feature = "device") && app.extension.is_none() {
+        let enabled = app.drive_target().is_some();
+        let pressed = enabled && app.pressed == Some(Control::Connect);
+        c.rect(616, 4, 168, 44, if pressed { ACCENT } else { LINE });
+        c.text(
+            624,
+            20,
+            "U  Connect drive",
+            if pressed {
+                WHITE
+            } else if enabled {
+                INK
+            } else {
+                MUTED
+            },
+            1,
+        );
+    } else {
+        c.text(620, 20, "R  Refresh", MUTED, 1);
+    }
     if app.operations_enabled() {
         let pressed = app.pressed == Some(Control::Menu);
         c.rect(300, 4, 132, 44, if pressed { ACCENT } else { LINE });
@@ -76,24 +95,6 @@ pub(super) fn draw<F: Filesystem>(app: &Explorer<F>, pixels: &mut [u16]) {
             20,
             "M  File actions",
             if pressed { WHITE } else { INK },
-            1,
-        );
-    }
-    if cfg!(feature = "device") && app.extension.is_none() {
-        let enabled = app.send_target().is_some();
-        let pressed = enabled && app.pressed == Some(Control::Send);
-        c.rect(440, 4, 168, 44, if pressed { ACCENT } else { LINE });
-        c.text(
-            448,
-            20,
-            "S  Send to PC",
-            if pressed {
-                WHITE
-            } else if enabled {
-                INK
-            } else {
-                MUTED
-            },
             1,
         );
     }

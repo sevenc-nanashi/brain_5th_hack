@@ -1,5 +1,5 @@
-use super::{Device, source::Source};
-use alloc::{format, vec, vec::Vec};
+use super::Device;
+use alloc::{ffi::CString, format};
 use brain_explorer::Explorer;
 use core::{ffi::c_void, ptr};
 use reflex::{
@@ -7,12 +7,8 @@ use reflex::{
     peg::{self, key, raw},
     runtime, text,
 };
-use sha2::{Digest, Sha256};
 
 const TIMER: u32 = 0x5553;
-const MAGIC: &[u8; 8] = b"BRNFILE4";
-const CHUNK: usize = 64 * 1024;
-const MAX_ENCODED: usize = CHUNK + 1024;
 
 // V690_H1's experimental PCConnect ABI; see docs/usb.md.
 unsafe fn control(
@@ -30,19 +26,6 @@ unsafe fn control(
 fn request(command: u32) -> bool {
     unsafe { control(command, ptr::null(), 0, ptr::null_mut(), 0, ptr::null_mut()) != 0 }
 }
-fn command4(command: u32) -> bool {
-    let dummy = 0u32;
-    unsafe {
-        control(
-            command,
-            (&dummy as *const u32).cast(),
-            4,
-            ptr::null_mut(),
-            0,
-            ptr::null_mut(),
-        ) != 0
-    }
-}
 fn connected() -> bool {
     let mut value = 0u8;
     unsafe {
@@ -56,26 +39,6 @@ fn connected() -> bool {
         );
     }
     value == 1
-}
-fn transfer(command: u32, bytes: &mut [u8]) -> Result<usize, &'static str> {
-    let mut count = 0;
-    let ok = unsafe {
-        control(
-            command,
-            ptr::null(),
-            0,
-            bytes.as_mut_ptr().cast(),
-            bytes.len() as u32,
-            &mut count,
-        )
-    };
-    if ok == 0 || count as usize > bytes.len() {
-        return Err("USB transfer failed");
-    }
-    Ok(count as usize)
-}
-fn word(bytes: &[u8]) -> u32 {
-    u32::from_le_bytes(bytes.try_into().unwrap())
 }
 
 // PCConnect disables these power transitions while connected; see docs/power.md.
@@ -100,137 +63,24 @@ enum State {
     Browsing,
     Detaching,
     Connecting,
-    Ready,
+    Storage,
     Busy,
-    Done,
     Error,
     Stopping,
 }
 
-struct Transfer {
-    name: Vec<u8>,
-    file_size: u32,
-    directory: bool,
-    file: Source,
-    size: u64,
-    next: u64,
-    token: Option<[u8; 8]>,
-    last: Option<[u8; 28]>,
-    response: Vec<u8>,
-    input: [u8; 28],
-    received: usize,
-}
-impl Transfer {
-    fn poll(&mut self) -> Result<Option<bool>, &'static str> {
-        self.received += transfer(0x20034, &mut self.input[self.received..])?;
-        if self.received != self.input.len() {
-            return Ok(None);
-        }
-        self.received = 0;
-        let input = self.input;
-        if &input[..8] != MAGIC {
-            return Err("Invalid PC request");
-        }
-        if self.last == Some(input) {
-            if transfer(0x20035, &mut self.response)? != self.response.len() {
-                return Err("USB resend incomplete");
-            }
-            return Ok(None);
-        }
-        let token: [u8; 8] = input[8..16].try_into().unwrap();
-        let offset = u64::from_le_bytes(input[16..24].try_into().unwrap());
-        let command = word(&input[24..28]);
-        if command == 0 {
-            if offset != 0 {
-                return Err("Invalid handshake offset");
-            }
-            self.file = Source::new(&self.name, self.file_size, self.directory)?;
-            self.size = self.file.size;
-            self.next = 0;
-            self.token = Some(token);
-        } else if self.token != Some(token) {
-            return Err("Handshake required");
-        }
-        if offset != self.next || !matches!(command, 0..=3) {
-            return Err("Invalid file request offset");
-        }
-        if command == 2 && offset != self.size {
-            return Err("File is not fully received");
-        }
-        let mut response = vec![0u8; 44 + MAX_ENCODED];
-        response[..8].copy_from_slice(MAGIC);
-        response[8..16].copy_from_slice(&token);
-        response[16..24].copy_from_slice(&offset.to_le_bytes());
-        response[24..32].copy_from_slice(&self.size.to_le_bytes());
-        response[36..40].copy_from_slice(&command.to_le_bytes());
-        let length = if matches!(command, 1 | 3) {
-            (self.size - offset).min(CHUNK as u64) as usize
-        } else {
-            0
-        };
-        let mut raw = vec![0u8; length];
-        let mut read = 0;
-        while read < length {
-            let count = self
-                .file
-                .read(&mut raw[read..])
-                .map_err(|_| "Cannot read file")?;
-            if count == 0 {
-                return Err("File size changed. Cancel and retry");
-            }
-            read += count;
-        }
-        if command != 0 && offset + length as u64 == self.size {
-            let mut extra = [0];
-            if self.file.read(&mut extra).map_err(|_| "Cannot read file")? != 0 {
-                return Err("File size changed. Cancel and retry");
-            }
-        }
-        let encoded = match command {
-            0 => {
-                // shortcut: path/size identity is not a snapshot; keep sources unchanged during transfer.
-                let mut identity = Sha256::new();
-                identity.update([u8::from(self.directory)]);
-                identity.update(&self.name);
-                identity.update(self.size.to_le_bytes());
-                response[44..76].copy_from_slice(&identity.finalize());
-                32
-            }
-            1 => unsafe { super::compression::encode_block(&raw, &mut response[44..]) },
-            3 => {
-                response[44..76].copy_from_slice(&Sha256::digest(&raw));
-                32
-            }
-            _ => 0,
-        };
-        response[32..36].copy_from_slice(&(encoded as u32).to_le_bytes());
-        response[40..44].copy_from_slice(&(length as u32).to_le_bytes());
-        response.truncate(44 + encoded);
-
-        // Record the request before firmware calls that could dispatch another PEG message.
-        self.last = Some(input);
-        self.token = Some(token);
-        self.response = response;
-        if transfer(0x20035, &mut self.response)? != self.response.len() {
-            return Err("USB send incomplete");
-        }
-        self.next += length as u64;
-        Ok(Some(command == 2))
-    }
-}
-
-pub struct Sender {
+pub struct StorageApp {
     explorer: Explorer<Device>,
     window: *mut c_void,
     state: State,
     since: u64,
     message: &'static str,
-    transfer: Option<Transfer>,
+    drive: Option<CString>,
     power_inhibit: Option<PowerInhibit>,
     exit: bool,
     cancel_pressed: bool,
 }
-impl Sender {
+impl StorageApp {
     pub fn new(explorer: Explorer<Device>) -> Self {
         Self {
             explorer,
@@ -238,7 +88,7 @@ impl Sender {
             state: State::Browsing,
             since: 0,
             message: "",
-            transfer: None,
+            drive: None,
             power_inhibit: None,
             exit: false,
             cancel_pressed: false,
@@ -249,25 +99,9 @@ impl Sender {
         self.message = message;
         self.since = unsafe { runtime::micros() };
     }
-    fn start(&mut self, name: &[u8], size: u32, directory: bool) -> Result<(), &'static str> {
-        let power_inhibit = PowerInhibit::new();
-        let file = Source::new(name, size, directory)?;
-        let file_size = size;
-        let size = file.size;
-        self.transfer = Some(Transfer {
-            name: name.to_vec(),
-            file_size,
-            directory,
-            file,
-            size,
-            next: 0,
-            token: None,
-            last: None,
-            response: Vec::new(),
-            input: [0; 28],
-            received: 0,
-        });
-        self.power_inhibit = Some(power_inhibit);
+    fn start_drive(&mut self, name: &[u8]) -> Result<(), &'static str> {
+        self.drive = Some(super::path(name)?);
+        self.power_inhibit = Some(PowerInhibit::new());
         self.set(State::Detaching, "Switching USB...");
         if !request(0x2002c) {
             return Err("USB disconnect failed");
@@ -275,14 +109,13 @@ impl Sender {
         Ok(())
     }
     fn stop(&mut self) {
-        if self.transfer.is_none() {
+        if self.drive.is_none() {
             self.set(State::Browsing, "");
             return;
         }
         self.set(State::Stopping, "Disconnecting...");
-        let disabled = command4(0x2003b);
         let detached = request(0x2002c);
-        if !disabled || !detached {
+        if !detached {
             self.set(State::Error, "Disconnect failed. Esc to retry");
         }
     }
@@ -298,47 +131,28 @@ impl Sender {
         match self.state {
             State::Detaching if elapsed >= 2_000_000 && !connected() => {
                 self.set(State::Busy, "Switching USB...");
-                let selected = unsafe {
-                    control(
-                        0x2002d,
-                        c"DRM:".as_ptr().cast(),
-                        4,
-                        ptr::null_mut(),
-                        0,
-                        ptr::null_mut(),
-                    )
-                };
-                if selected == 0 || !request(0x2002b) {
-                    return Err("DRM connection failed");
+                let drive = self.drive.as_ref().unwrap();
+                let start: unsafe extern "C" fn(*const core::ffi::c_char) -> u32 =
+                    unsafe { core::mem::transmute(0x8401_016cusize) };
+                if unsafe { start(drive.as_ptr()) } == 0 {
+                    return Err("Drive connection failed. Esc to disconnect");
                 }
                 self.set(State::Connecting, "Connect USB to PC");
             }
             State::Connecting if elapsed >= 2_000_000 && connected() => {
-                self.set(State::Busy, "Connecting...");
-                if !command4(0x2003a) || !command4(0x20036) {
-                    return Err("USB enable failed");
-                }
-                self.set(State::Ready, "Waiting for PC receiver...");
+                self.set(State::Storage, "USB connected");
             }
-            State::Ready | State::Done => {
+            State::Storage => {
                 if !connected() {
-                    return Err("USB disconnected");
+                    return Err("USB disconnected. Esc to return");
                 }
-                let waiting = self.state;
-                self.state = State::Busy;
-                let result = self.transfer.as_mut().unwrap().poll()?;
-                self.state = waiting;
-                match result {
-                    Some(true) => self.set(State::Done, "Received on PC"),
-                    Some(false) => self.set(State::Ready, "Sending..."),
-                    None if waiting == State::Ready && elapsed > 120_000_000 => {
-                        return Err("PC receiver timeout. Esc to disconnect");
-                    }
-                    None => return Ok(Action::None),
-                }
+                return Ok(Action::None);
             }
             State::Stopping if elapsed >= 2_000_000 && !connected() => {
-                self.transfer = None;
+                if self.drive.take().is_some() {
+                    // PC writes can invalidate the directory, viewer and clipboard.
+                    self.explorer = Explorer::new(Device);
+                }
                 self.power_inhibit = None;
                 self.set(State::Browsing, "");
                 if self.exit {
@@ -350,7 +164,7 @@ impl Sender {
         Ok(Action::Redraw)
     }
 }
-impl Application for Sender {
+impl Application for StorageApp {
     fn mounted(&mut self, window: Window) -> Action {
         self.window = window.raw;
         unsafe {
@@ -429,8 +243,8 @@ impl Application for Sender {
         if !self.explorer.copying() {
             self.power_inhibit = None;
         }
-        if let Some((name, size, directory)) = self.explorer.take_send_target() {
-            if let Err(error) = self.start(&name, size, directory) {
+        if let Some(name) = self.explorer.take_connect_target() {
+            if let Err(error) = self.start_drive(&name) {
                 self.set(State::Error, error);
             }
             return Action::Redraw;
@@ -442,7 +256,7 @@ impl Application for Sender {
             self.power_inhibit = None;
             return false;
         }
-        if self.state == State::Browsing || self.transfer.is_none() {
+        if self.state == State::Browsing || self.drive.is_none() {
             self.power_inhibit = None;
             unsafe {
                 raw::kill_timer(self.window, TIMER);
@@ -465,14 +279,16 @@ impl Application for Sender {
         for y in 400..475 {
             pixels[y * display::WIDTH + 16..y * display::WIDTH + 351].fill(0xdedb);
         }
-        let progress = match &self.transfer {
-            Some(transfer) => format!("{} / {} bytes", transfer.next, transfer.size),
-            None => "0 bytes".into(),
+        let drive = match &self.drive {
+            Some(drive) => format!("Drive {}", drive.to_str().unwrap()),
+            None => alloc::string::String::new(),
         };
         for (y, line) in [
-            (18, "Send to PC"),
+            (18, "Connect drive to PC"),
             (72, self.message),
-            (118, &progress),
+            (118, drive.as_str()),
+            (170, "PC may write to this drive."),
+            (210, "Eject the drive on PC before disconnecting."),
             (418, "Esc  Disconnect / Back"),
         ] {
             text::draw(

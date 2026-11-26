@@ -52,7 +52,7 @@ enum Control {
     Open,
     Toggle,
     Refresh,
-    Send,
+    Connect,
     Menu,
     MenuItem(usize),
     Confirm,
@@ -79,7 +79,7 @@ pub struct Explorer<F> {
     error: Option<&'static str>,
     keys_down: [u32; 32],
     pressed: Option<Control>,
-    send_requested: bool,
+    connect_requested: bool,
     extension: Option<&'static [u8]>,
     picked: Option<Vec<u8>>,
     dialog: Option<operations::Dialog>,
@@ -99,7 +99,7 @@ impl<F: Filesystem> Explorer<F> {
             error: None,
             keys_down: [0; 32],
             pressed: None,
-            send_requested: false,
+            connect_requested: false,
             extension: None,
             picked: None,
             dialog: None,
@@ -126,23 +126,21 @@ impl<F: Filesystem> Explorer<F> {
         Some(picked)
     }
 
-    fn send_target(&self) -> Option<(Vec<u8>, u32, bool)> {
-        if let Some(viewer) = &self.viewer {
-            Some((self.path(Some(&viewer.name)), viewer.size, false))
-        } else {
+    fn drive_target(&self) -> Option<&[u8]> {
+        self.folders.first().map(Vec::as_slice).or_else(|| {
             self.entries
                 .get(self.selected)
-                .map(|entry| (self.path(Some(&entry.name)), entry.size, entry.directory))
-        }
+                .map(|entry| entry.name.as_slice())
+        })
     }
 
-    /// Consume the device UI's send request, preserving the current folder/viewer.
-    pub fn take_send_target(&mut self) -> Option<(Vec<u8>, u32, bool)> {
-        if !core::mem::take(&mut self.send_requested) {
+    /// Consume a request to expose the selected/current drive over USB.
+    pub fn take_connect_target(&mut self) -> Option<Vec<u8>> {
+        if !core::mem::take(&mut self.connect_requested) {
             return None;
         }
         self.reset_input();
-        self.send_target()
+        self.drive_target().map(<[u8]>::to_vec)
     }
 
     fn path(&self, name: Option<&[u8]>) -> Vec<u8> {
@@ -309,10 +307,10 @@ impl<F: Filesystem> Explorer<F> {
         if self.dialog.is_some() || self.copying.is_some() || control == Control::Menu {
             return self.operation_control(control);
         }
-        if control == Control::Send {
-            if cfg!(feature = "device") && self.extension.is_none() && self.send_target().is_some()
+        if control == Control::Connect {
+            if cfg!(feature = "device") && self.extension.is_none() && self.drive_target().is_some()
             {
-                self.send_requested = true;
+                self.connect_requested = true;
             }
             return Ok(Action::Redraw);
         }
@@ -389,11 +387,11 @@ impl<F: Filesystem> Explorer<F> {
         }
         if cfg!(feature = "device")
             && self.extension.is_none()
-            && (440..608).contains(&x)
+            && (616..784).contains(&x)
             && (4..48).contains(&y)
-            && self.send_target().is_some()
+            && self.drive_target().is_some()
         {
-            return Some(Control::Send);
+            return Some(Control::Connect);
         }
         if !(16..784).contains(&x) {
             return None;
@@ -453,7 +451,7 @@ impl<F: Filesystem> Application for Explorer<F> {
                     self.viewer = None;
                     self.dialog = None;
                     self.pressed = None;
-                    self.send_requested = false;
+                    self.connect_requested = false;
                     self.picked = None;
                     return Action::Redraw;
                 }
@@ -471,7 +469,7 @@ impl<F: Filesystem> Application for Explorer<F> {
                     key::PAGE_DOWN | key::DOWN => Control::Next,
                     0x54 | 0x74 => Control::Toggle,
                     0x52 | 0x72 => Control::Refresh,
-                    0x53 | 0x73 => Control::Send,
+                    0x55 | 0x75 => Control::Connect,
                     0x4d | 0x6d => Control::Menu,
                     _ => return Action::None,
                 };
@@ -511,14 +509,23 @@ impl<F: Filesystem> Application for Explorer<F> {
 }
 
 fn roots() -> Vec<Entry> {
-    [b"SD0:".as_slice(), b"ROM:", b"USR:", b"SYS:", b"AKM:"]
-        .into_iter()
-        .map(|name| Entry {
-            name: name.to_vec(),
-            directory: true,
-            size: 0,
-        })
-        .collect()
+    [
+        b"SD0:".as_slice(),
+        b"ROM:",
+        b"USR:",
+        b"SYS:",
+        b"AKM:",
+        b"LOG:",
+        b"DRM:",
+        b"VRM:",
+    ]
+    .into_iter()
+    .map(|name| Entry {
+        name: name.to_vec(),
+        directory: true,
+        size: 0,
+    })
+    .collect()
 }
 
 /// Escape bytes without changing the pathname sent to the filesystem.
