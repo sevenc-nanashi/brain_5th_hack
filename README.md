@@ -28,6 +28,7 @@ Brainの第5世代（PW-x1）で遊ぼう！
 
 - [SDU フォーマット](docs/sdu-format.md)
 - [アプリバイナリ形式](docs/app-binary-format.md)
+- [SharpLib API 一覧](docs/sharplib-api.md)
 - [音声 API](docs/audio.md)
 - [ファイル操作 API](docs/filesystem.md)
 - [PCConnect・USB通信](docs/usb.md)
